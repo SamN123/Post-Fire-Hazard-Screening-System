@@ -1,8 +1,4 @@
 """Reusable post-fire hotspot screening pipeline.
-
-Run this file in VS Code and select a wildfire from the numbered menu.
-
-Requires numpy, rasterio, scipy, and matplotlib.
 """
 from pathlib import Path
 import math
