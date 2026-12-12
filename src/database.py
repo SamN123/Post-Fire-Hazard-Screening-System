@@ -1,15 +1,17 @@
 import mysql.connector
 from getpass import getpass
 
-def connect_database():
+def connect_database(password=None):
+    if password is None:
+        password = getpass("Enter MySQL password: ")
+
     connection = mysql.connector.connect(
         host="localhost",
         port=3307,
         user="root",
-        password=getpass("Enter MySQL password: "),
+        password=password,
         database="senior_design"
     )
-
     return connection
 
 # CREATE CLIENT OPERATION 
