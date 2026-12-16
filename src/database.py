@@ -1,8 +1,5 @@
 
-"""MySQL operations for the desktop wildfire application.
-
-Client password verification added. 
-"""
+#MySQL operations for the wildfire application.
 
 import mysql.connector
 from argon2 import PasswordHasher
@@ -240,3 +237,29 @@ def fail_analysis(connection, analysis_id):
 
     finally:
         cursor.close()
+
+
+# DELETE ANALYSIS OPERATION
+def delete_analysis(connection, analysis_id, client_id):
+    """Delete a saved analysis belonging to the signed-in client."""
+    cursor = connection.cursor()
+
+    try:
+        cursor.execute("""
+            DELETE FROM Analysis
+            WHERE analysis_id = %s
+              AND client_id = %s
+              AND status IN ('Completed', 'Failed')
+        """, (analysis_id, client_id))
+
+        deleted = cursor.rowcount == 1
+        connection.commit()
+        return deleted
+
+    except Exception:
+        connection.rollback()
+        raise
+
+    finally:
+        cursor.close()
+

@@ -39,6 +39,7 @@ from src.database import (
     add_wildfire,
     authenticate_client,
     connect_database,
+    delete_analysis,
     get_analyses,
     get_wildfires,
     test_database_connection,
@@ -616,11 +617,20 @@ class WorkspacePage(QWidget):
             layout.addWidget(action, alignment=Qt.AlignmentFlag.AlignRight)
             actions.addWidget(frame, 1)
         outer.addLayout(actions)
-        outer.addWidget(text_label("RECENT ANALYSES", "eyebrow"))
+        recent_toolbar = row_layout(gap=9)
+        recent_toolbar.addWidget(text_label("RECENT ANALYSES", "eyebrow"))
+        recent_toolbar.addStretch()
+
+        delete_button = QPushButton("Delete selected")
+        delete_button.clicked.connect(self.delete_selected)
+        recent_toolbar.addWidget(delete_button)
+
+        outer.addLayout(recent_toolbar)
         self.recent = QTableWidget(0, 4)
         self.recent.setHorizontalHeaderLabels(["Wildfire", "Date processed", "Status", "Hotspot area (ac)"])
         self.recent.setAlternatingRowColors(True)
         self.recent.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.recent.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
         self.recent.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.recent.setShowGrid(False)
         self.recent.verticalHeader().setVisible(False)
@@ -657,6 +667,17 @@ class WorkspacePage(QWidget):
         if 0 <= row < len(self._recent_records):
             self.app.open_result(self._recent_records[row])
 
+    def delete_selected(self):
+        row = self.recent.currentRow()
+
+        if row < 0 or row >= len(self._recent_records):
+            QMessageBox.information(
+                self, "Select an analysis",
+                "Select an analysis to delete."
+            )
+            return
+
+        self.app.delete_saved_analysis(self._recent_records[row])    
 
 class WizardPage(QWidget):
     def __init__(self, app):
@@ -942,6 +963,9 @@ class HistoryPage(QWidget):
         actions = row_layout(gap=9)
         actions.addWidget(text_label("Double-click a row to inspect its saved details.", "muted"))
         actions.addStretch()
+        delete_button = QPushButton("Delete selected")
+        delete_button.clicked.connect(self.delete_selected)
+        actions.addWidget(delete_button)
         open_button = QPushButton("Open selected  →")
         open_button.setObjectName("primary")
         open_button.clicked.connect(self.open_selected)
@@ -995,8 +1019,29 @@ class HistoryPage(QWidget):
             if rec["analysis_id"] == analysis_id:
                 self.app.open_result(rec)
                 return
+            
+    def delete_selected(self):
+        row = self.table.currentRow()
 
+        if row < 0:
+            QMessageBox.information(
+                self, "Select an analysis",
+                "Select an analysis to delete."
+            )
+            return
 
+        item = self.table.item(row, 0)
+        if item is None:
+            return
+
+        analysis_id = item.data(Qt.ItemDataRole.UserRole)
+
+        for rec in self.records:
+            if rec["analysis_id"] == analysis_id:
+                self.app.delete_saved_analysis(rec)
+                return                            
+
+    
 class ResultsPage(QWidget):
     def __init__(self, app):
         super().__init__()
@@ -1335,6 +1380,67 @@ class MainWindow(QMainWindow):
                 self, "Could not refresh records", str(exc)
             )
 
+    def delete_saved_analysis(self, rec):
+        if not self.client:
+            return
+
+        if self.worker is not None and self.worker.isRunning():
+            QMessageBox.information(
+                self, "Analysis running",
+                "Wait for the current analysis to finish."
+            )
+            return
+
+        if rec.get("status") == "Pending":
+            QMessageBox.information(
+                self, "Analysis pending",
+                "Pending analyses cannot be deleted."
+            )
+            return
+
+        analysis_id = rec["analysis_id"]
+        fire = self.fires_by_id.get(rec.get("wildfire_id"), {})
+        name = wildfire_title(fire)
+
+        answer = QMessageBox.question(
+            self,
+            "Delete saved analysis",
+            f"Delete analysis #{analysis_id} for {name}?\n\n"
+            "The analysis record will be removed from MySQL.\n"
+            "Generated GIS files will remain on your computer.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No
+        )
+
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+
+        try:
+            deleted = self.db_call(
+                delete_analysis,
+                analysis_id,
+                self.client["client_id"]
+            )
+
+        except Exception as exc:
+            QMessageBox.critical(
+                self, "Delete failed",
+                f"Could not delete the analysis:\n{exc}"
+            )
+            return
+
+        self.refresh_data()
+
+        if not deleted:
+            QMessageBox.warning(
+                self, "Analysis not found",
+                "This analysis could not be deleted."
+            )
+            return
+
+        self.show_status(
+            f"Analysis #{analysis_id} deleted. GIS files retained."
+        )
 
     def new_analysis(self):
         self.pages["new"].reset()
