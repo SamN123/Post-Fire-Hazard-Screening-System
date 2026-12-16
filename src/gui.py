@@ -22,7 +22,7 @@ from src.app_config import (
 from PySide6.QtCore import Qt, QThread, Signal, QUrl
 from PySide6.QtGui import (
     QColor, QDesktopServices, QFont,
-    QPainter, QPainterPath, QPixmap
+    QPainter, QPixmap, QIntValidator
 )
 from PySide6.QtWidgets import (
     QApplication, QComboBox, QDialog, QFileDialog,
@@ -139,28 +139,8 @@ def wildfire_title(fire: dict | None) -> str:
         return "Unknown wildfire"
     name = fire.get("fire_name") or "Unnamed wildfire"
     year = fire.get("fire_year")
-    return f"{name} · {year}" if year else str(name)
+    return f"{name} ({year})" if year else str(name)
 
-
-class ContourStrip(QWidget):
-    """Subtle survey-map contour accent; decorative, not geographic data."""
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setMinimumHeight(95)
-
-    def paintEvent(self, event):
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.setPen(QColor("#b7c9ba"))
-        w, h = self.width(), self.height()
-        for i in range(8):
-            path = QPainterPath()
-            path.moveTo(-15, h * (0.38 + i * 0.072))
-            path.cubicTo(w * 0.12, h * (0.12 + i * 0.055), w * 0.48, h * (0.90 + i * 0.04),
-                             w + 25, h * (0.28 + i * 0.10))
-            painter.drawPath(path)
-        painter.end()
 
 
 class EntryDialog(QDialog):
@@ -178,10 +158,10 @@ class EntryDialog(QDialog):
         form.setSpacing(11)
         self.controls = {}
         for key, title, kind in fields:
-            control = QSpinBox() if kind == "year" else QLineEdit()
+            control = QLineEdit()
             if kind == "year":
-                control.setRange(1800, datetime.now().year + 1)
-                control.setValue(datetime.now().year)
+                control.setMaxLength(4)
+                control.setValidator(QIntValidator(1800, datetime.now().year + 1, control))
             control.setMinimumWidth(220)
             form.addRow(f"{title}:", control)
             self.controls[key] = control
@@ -198,15 +178,23 @@ class EntryDialog(QDialog):
         layout.addLayout(buttons)
 
     def _check(self):
-        if any(isinstance(c, QLineEdit) and not c.text().strip()
-               for c in self.controls.values()):
+        if any(not control.text().strip() for control in self.controls.values()):
             QMessageBox.warning(self, "Missing information", "Please complete every field.")
             return
+
+        if "fire_year" in self.controls:
+            year_text = self.controls["fire_year"].text().strip()
+            if not year_text.isdigit() or not 1800 <= int(year_text) <= datetime.now().year + 1:
+                QMessageBox.warning(self, "Invalid year", "Enter a valid four-digit wildfire year.")
+                return
+
         self.accept()
 
     def values(self):
-        return {k: (v.value() if isinstance(v, QSpinBox) else v.text().strip())
-                for k, v in self.controls.items()}
+        return {
+            key: (int(control.text().strip()) if key == "fire_year" else control.text().strip())
+            for key, control in self.controls.items()
+        }
 
 
 class MapView(QGraphicsView):
@@ -596,23 +584,20 @@ class WorkspacePage(QWidget):
         outer = QVBoxLayout(self)
         outer.setContentsMargins(26, 23, 26, 22)
         outer.setSpacing(16)
-        outer.addWidget(text_label("WORKSPACE / HOME", "eyebrow"))
+        outer.addWidget(text_label("DASHBOARD", "eyebrow"))
         self.hello = text_label("Your workspace", "heading")
         outer.addWidget(self.hello)
-        outer.addWidget(text_label("Start a new analysis or open work already saved to your profile.", "muted"))
         actions = QHBoxLayout()
         actions.setSpacing(12)
-        for title, detail, callback in (
-            ("+  New wildfire analysis", "Choose a wildfire and geographic input files", app.new_analysis),
-            ("↗  Open previous results", "Search and reopen saved maps and statistics", app.show_history),
+        for title, callback in (
+            ("New Analysis", app.new_analysis),
+            ("My Results", app.show_history),
         ):
             frame, layout = paper_panel()
             name = text_label(title, "section")
-            detail_label = text_label(detail, "muted", True)
-            action = QPushButton("Open  →")
+            action = QPushButton("Open")
             action.clicked.connect(callback)
             layout.addWidget(name)
-            layout.addWidget(detail_label)
             layout.addStretch()
             layout.addWidget(action, alignment=Qt.AlignmentFlag.AlignRight)
             actions.addWidget(frame, 1)
@@ -639,11 +624,11 @@ class WorkspacePage(QWidget):
         self.recent.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         self.recent.cellDoubleClicked.connect(self.open_recent)
         outer.addWidget(self.recent, 1)
-        hint = text_label("Double-click a completed analysis to open its maps.", "muted")
-        outer.addWidget(hint)
+        self.empty_hint = text_label("No analyses yet.", "muted")
+        outer.addWidget(self.empty_hint)
 
     def refresh(self, records, fires, client):
-        self.hello.setText(f"Workspace  /  {client['first_name']} {client['last_name']}")
+        self.hello.setText("Workspace")
         self._recent_records = records[:8]
         self.recent.setRowCount(len(self._recent_records))
         for row, rec in enumerate(self._recent_records):
@@ -651,7 +636,7 @@ class WorkspacePage(QWidget):
             when = rec.get("analysis_date")
             fields = [
                 wildfire_title(fire),
-                when.strftime("%b %d, %Y · %I:%M %p") if hasattr(when, "strftime") else str(when or "—"),
+                when.strftime("%b %d, %Y, %I:%M %p") if hasattr(when, "strftime") else str(when or "—"),
                 rec.get("status") or "Unknown",
                 pretty_number(rec.get("hotspot_acres")),
             ]
@@ -659,9 +644,7 @@ class WorkspacePage(QWidget):
                 item = QTableWidgetItem(str(value))
                 self.recent.setItem(row, col, item)
         self.recent.setVisible(bool(records))
-        hint = self.layout().itemAt(self.layout().count() - 1).widget()
-        hint.setText("Double-click a completed analysis to open its maps." if records else
-                     "No analyses yet. Choose New wildfire analysis to create the first one.")
+        self.empty_hint.setVisible(not bool(records))
 
     def open_recent(self, row, _col):
         if 0 <= row < len(self._recent_records):
@@ -688,9 +671,8 @@ class WizardPage(QWidget):
         outer = QVBoxLayout(self)
         outer.setContentsMargins(26, 23, 26, 22)
         outer.setSpacing(14)
-        outer.addWidget(text_label("NEW ANALYSIS / STUDY SETUP", "eyebrow"))
+        outer.addWidget(text_label("NEW ANALYSIS", "eyebrow"))
         outer.addWidget(text_label("New wildfire analysis", "heading"))
-        outer.addWidget(text_label("Follow the three steps below. Results are saved to this profile automatically.", "muted"))
         stages = row_layout(gap=6)
         self.stage_labels = []
         for caption in ("01   Choose wildfire", "02   Geographic data", "03   Review & run"):
@@ -713,74 +695,58 @@ class WizardPage(QWidget):
         self.progress_note.hide()
         outer.addWidget(self.progress_note)
         nav = row_layout(gap=9)
-        self.back = QPushButton("←  Back")
+        self.back = QPushButton("Back")
         self.back.clicked.connect(self.go_back)
         nav.addWidget(self.back)
         nav.addStretch()
-        self.next = QPushButton("Continue  →")
+        self.next = QPushButton("Continue")
         self.next.setObjectName("primary")
         self.next.clicked.connect(self.advance)
         nav.addWidget(self.next)
         outer.addLayout(nav)
         self.goto_step(0)
 
-    def _page(self, eyebrow, heading, note):
+    def _page(self, eyebrow, heading):
         frame, layout = paper_panel()
         layout.setSpacing(15)
         layout.addWidget(text_label(eyebrow, "eyebrow"))
         layout.addWidget(text_label(heading, "section"))
-        layout.addWidget(text_label(note, "muted", True))
         self.stack.addWidget(frame)
         return layout
 
     def _build_choose(self):
-        layout = self._page("STEP 01 / WILDFIRE", "Choose the wildfire",
-                            "Select a registered fire or add a new one. Your client profile is already selected for this session.")
+        layout = self._page("STEP 1", "Choose wildfire")
         layout.addWidget(text_label("Wildfire"))
         self.fire_combo = QComboBox()
         self.fire_combo.currentIndexChanged.connect(self._fire_changed)
         layout.addWidget(self.fire_combo)
-        self.add_fire_button = QPushButton("+  Register new wildfire")
+        self.add_fire_button = QPushButton("Register wildfire")
         self.add_fire_button.clicked.connect(self.register_wildfire)
         layout.addWidget(self.add_fire_button, alignment=Qt.AlignmentFlag.AlignLeft)
         layout.addStretch()
 
     def _build_inputs(self):
-        layout = self._page("STEP 02 / INPUTS", "Select geographic data",
-                            "Choose the classified burn severity map and elevation data. Existing local files are suggested when available.")
-        layout.addWidget(text_label("Burn severity map  ·  classified GeoTIFF"))
+        layout = self._page("STEP 2", "Select geographic data")
+        layout.addWidget(text_label("Burn severity GeoTIFF"))
         self.burn_input = QLineEdit()
         self.burn_input.setPlaceholderText("Choose a classified burn severity .tif file")
-        self.burn_browse = QPushButton("Browse…")
+        self.burn_browse = QPushButton("Browse")
         self.burn_browse.clicked.connect(lambda: self.browse(self.burn_input))
         layout.addLayout(row_layout(self.burn_input, self.burn_browse))
-        layout.addWidget(text_label("Elevation data  ·  GeoTIFF"))
+        layout.addWidget(text_label("Elevation GeoTIFF"))
         self.elevation_input = QLineEdit()
         self.elevation_input.setPlaceholderText("Choose an elevation .tif file")
-        self.elevation_browse = QPushButton("Browse…")
+        self.elevation_browse = QPushButton("Browse")
         self.elevation_browse.clicked.connect(lambda: self.browse(self.elevation_input))
         layout.addLayout(row_layout(self.elevation_input, self.elevation_browse))
-        box = QFrame()
-        box.setObjectName("softPanel")
-        bl = QVBoxLayout(box)
-        bl.addWidget(text_label("Files are checked during processing. The two datasets must cover the same location.", "muted", True))
-        layout.addWidget(box)
         layout.addStretch()
 
     def _build_review(self):
-        layout = self._page("STEP 03 / CONFIRMATION", "Review and run",
-                            "Check the selected files. The analysis creates its own results folder, so previous runs are preserved.")
+        layout = self._page("STEP 3", "Review and run")
         self.review_text = text_label("", wrap=True)
         self.review_text.setTextFormat(Qt.TextFormat.PlainText)
         self.review_text.setStyleSheet("font-family: 'Consolas'; font-size: 12px; line-height: 1.5;")
         layout.addWidget(self.review_text)
-        note = QFrame()
-        note.setObjectName("softPanel")
-        nl = QVBoxLayout(note)
-        nl.addWidget(text_label("METHOD  /  FIXED PARAMETERS", "eyebrow"))
-        nl.addWidget(text_label("Burn classes 3 and 4  •  Slope threshold 23°", wrap=True))
-        nl.addWidget(text_label("Processing runs in the background. Keep this application open until it finishes.", "muted", True))
-        layout.addWidget(note)
         layout.addStretch()
 
     def reload_fires(self, selected_id=None):
@@ -850,7 +816,7 @@ class WizardPage(QWidget):
             fg = "#ffffff" if active else "#365443" if done else "#6a7e72"
             label.setStyleSheet(f"background:{bg}; color:{fg}; border:1px solid #ccd6cc; font-weight:{'600' if active else '400'};")
         self.back.setEnabled(index > 0 and not self.running)
-        self.next.setText("Run analysis" if index == 2 else "Continue  →")
+        self.next.setText("Run analysis" if index == 2 else "Continue")
         self.next.setEnabled(not self.running)
         if index == 2:
             self.update_review()
@@ -899,8 +865,7 @@ class WizardPage(QWidget):
         self.review_text.setText(
             f"WILDFIRE          {name}\n\n"
             f"BURN SEVERITY     {self.burn_input.text().strip()}\n\n"
-            f"ELEVATION         {self.elevation_input.text().strip()}\n\n"
-            f"SAVE LOCATION     {ROOT / 'Results' / 'Fieldstation'} / [unique run folder]"
+            f"ELEVATION         {self.elevation_input.text().strip()}"
         )
 
     def set_running(self, value: bool):
@@ -928,9 +893,8 @@ class HistoryPage(QWidget):
         outer = QVBoxLayout(self)
         outer.setContentsMargins(26, 23, 26, 22)
         outer.setSpacing(13)
-        outer.addWidget(text_label("MY RESULTS / SAVED ANALYSES", "eyebrow"))
+        outer.addWidget(text_label("MY RESULTS", "eyebrow"))
         outer.addWidget(text_label("Previous results", "heading"))
-        outer.addWidget(text_label("Search completed or failed runs from your current local test profile.", "muted"))
         toolbar = row_layout(gap=10)
         self.search = QLineEdit()
         self.search.setPlaceholderText("Search by wildfire, year, or analysis ID")
@@ -961,12 +925,11 @@ class HistoryPage(QWidget):
         self.table.cellDoubleClicked.connect(self.open_selected)
         outer.addWidget(self.table, 1)
         actions = row_layout(gap=9)
-        actions.addWidget(text_label("Double-click a row to inspect its saved details.", "muted"))
         actions.addStretch()
         delete_button = QPushButton("Delete selected")
         delete_button.clicked.connect(self.delete_selected)
         actions.addWidget(delete_button)
-        open_button = QPushButton("Open selected  →")
+        open_button = QPushButton("Open selected")
         open_button.setObjectName("primary")
         open_button.clicked.connect(self.open_selected)
         actions.addWidget(open_button)
@@ -1050,11 +1013,11 @@ class ResultsPage(QWidget):
         outer = QVBoxLayout(self)
         outer.setContentsMargins(22, 18, 22, 16)
         outer.setSpacing(10)
-        outer.addWidget(text_label("RESULTS / GEOGRAPHIC VIEW", "eyebrow"))
+        outer.addWidget(text_label("ANALYSIS RESULTS", "eyebrow"))
         header = row_layout(gap=8)
         self.heading = text_label("Analysis results", "heading")
         header.addWidget(self.heading, 1)
-        back = QPushButton("←  My Results")
+        back = QPushButton("My Results")
         back.clicked.connect(app.show_history)
         header.addWidget(back)
         self.folder_button = QPushButton("Open saved files")
@@ -1069,11 +1032,9 @@ class ResultsPage(QWidget):
         toolbar = row_layout(gap=6)
         toolbar.addWidget(text_label("MAP VIEW", "eyebrow"))
         toolbar.addStretch()
-        zoom_in = QPushButton("+")
-        zoom_out = QPushButton("−")
+        zoom_in = QPushButton("Zoom in")
+        zoom_out = QPushButton("Zoom out")
         fit = QPushButton("Fit map")
-        for button in (zoom_in, zoom_out):
-            button.setFixedWidth(38)
         zoom_in.clicked.connect(lambda: self.active_map().zoom(1.2))
         zoom_out.clicked.connect(lambda: self.active_map().zoom(1 / 1.2))
         fit.clicked.connect(lambda: self.active_map().fit_image())
@@ -1088,7 +1049,6 @@ class ResultsPage(QWidget):
             self.map_views[label] = viewer
             self.tabs.addTab(viewer, label)
         left_layout.addWidget(self.tabs, 1)
-        left_layout.addWidget(text_label("Scroll to zoom  ·  Drag to pan  ·  Fit map restores the full image", "muted"))
         split.addWidget(left)
         right = QFrame()
         right.setObjectName("workPanel")
@@ -1117,7 +1077,6 @@ class ResultsPage(QWidget):
             details.addWidget(val)
             self.metrics[key] = (val, suffix)
         details.addStretch()
-        details.addWidget(text_label("Maps are saved images from this analysis, not editable raster layers.", "muted", True))
         split.addWidget(right)
         split.setStretchFactor(0, 1)
         split.setStretchFactor(1, 0)
@@ -1131,7 +1090,7 @@ class ResultsPage(QWidget):
         self.heading.setText(wildfire_title(fire))
         status = rec.get("status", "Unknown")
         self.status_label.setText(str(status))
-        self.subtitle.setText(f"Analysis #{rec.get('analysis_id', '—')}  /  {rec.get('analysis_date', '—')}")
+        self.subtitle.setText(f"Analysis #{rec.get('analysis_id', '—')}, {rec.get('analysis_date', '—')}")
         directory = rec.get("output_directory")
         self.output_dir = Path(directory) if directory else None
         if self.output_dir and not self.output_dir.is_absolute():
@@ -1184,7 +1143,7 @@ class AccountPage(QWidget):
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("Sequoia Fieldstation | Wildfire Analysis")
+        self.setWindowTitle("Wildfire Analysis")
         self.resize(1440, 870)
         self.setMinimumSize(1100, 710)
         self.setStyleSheet(STYLE)
@@ -1203,10 +1162,9 @@ class MainWindow(QMainWindow):
         header.setObjectName("topbar")
         hl = QHBoxLayout(header)
         hl.setContentsMargins(20, 10, 20, 10)
-        brand = text_label("SEQUOIA   /   FIELDSTATION")
+        brand = text_label("WILDFIRE ANALYSIS")
         brand.setStyleSheet("font-weight: 700; font-size: 13px; letter-spacing: 1px; color:#f3f7f3;")
         hl.addWidget(brand)
-        hl.addWidget(text_label("  WILDFIRE ANALYSIS"))
         hl.addStretch()
         self.user_info = text_label("Not signed in")
         hl.addWidget(self.user_info)
@@ -1236,8 +1194,6 @@ class MainWindow(QMainWindow):
             sidebar_layout.addWidget(button)
             self.nav_buttons[key] = button
         sidebar_layout.addStretch()
-        sidebar_layout.addWidget(ContourStrip())
-        sidebar_layout.addWidget(text_label("LOCAL ANALYSIS WORKSPACE", "eyebrow"))
         workspace.addWidget(self.sidebar)
         self.stack = QStackedWidget()
         workspace.addWidget(self.stack, 1)
@@ -1466,7 +1422,7 @@ class MainWindow(QMainWindow):
         name = str(fire["fire_name"]).strip()
         safe_name = re.sub(r"[^a-zA-Z0-9_-]+", "_", name).strip("_") or "Wildfire"
         unique = datetime.now().strftime("%Y%m%d_%H%M%S") + "_" + uuid.uuid4().hex[:6]
-        output = ROOT / "Results" / "Fieldstation" / f"{safe_name}_{unique}"
+        output = ROOT / "Results" / "WildfireAnalysis" / f"{safe_name}_{unique}"
         config = {
             "client_id": self.client["client_id"],
             "wildfire_id": fire["wildfire_id"],
@@ -1481,7 +1437,7 @@ class MainWindow(QMainWindow):
         self.worker.failed.connect(self.analysis_error)
         self.worker.finished.connect(self.analysis_thread_finished)
         self.worker.start()
-        self.show_status(f"Processing {name} · Keep application open")
+        self.show_status(f"Processing {name}. Keep application open.")
 
     def analysis_success(self, result):
         self.pages["new"].set_running(False)
@@ -1502,12 +1458,12 @@ class MainWindow(QMainWindow):
             }
             self.pages["results"].show_record(synthetic, {"fire_name": result["wildfire_name"]})
             self.navigate("results")
-        self.show_status(f"Analysis #{result['analysis_id']} completed · Results saved")
+        self.show_status(f"Analysis #{result['analysis_id']} completed. Results saved.")
 
     def analysis_error(self, message):
         self.pages["new"].set_running(False)
         self.refresh_data()
-        self.show_status("Analysis failed · Check the message and retry")
+        self.show_status("Analysis failed. Check the message and retry.")
         QMessageBox.critical(self, "Analysis failed", message)
 
     def analysis_thread_finished(self):
@@ -1530,7 +1486,7 @@ class MainWindow(QMainWindow):
 
 def main():
     app = QApplication(sys.argv)
-    app.setApplicationName("Sequoia Fieldstation")
+    app.setApplicationName("Wildfire Analysis")
     app.setStyle("Fusion")
     font = QFont("Segoe UI", 10)
     app.setFont(font)
