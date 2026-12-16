@@ -1,4 +1,4 @@
-"""Local MySQL configuration for the app."""
+# Manages local MySQL connection settings and stored credentials
 
 import json
 import os
@@ -13,9 +13,9 @@ CONFIG_FILE = CONFIG_DIR / "database.json"
 
 KEYRING_SERVICE = "PostFireHazardScreening-MySQL"
 
-
+# Save database settings and store the password securely
 def save_database_settings(settings, password):
-    """Save database settings and store the password securely."""
+    
     CONFIG_DIR.mkdir(parents=True, exist_ok=True)
 
     settings = {
@@ -25,22 +25,22 @@ def save_database_settings(settings, password):
         "database": settings["database"],
     }
 
-    # Store the password in Windows Credential Manager.
+    # Store the password in Windows Credential Manager
     keyring.set_password(
         KEYRING_SERVICE,
         settings["user"],
         password
     )
 
-    # Save non password connection settings locally.
+    # Save connection settings without the password
     CONFIG_FILE.write_text(
         json.dumps(settings, indent=4),
         encoding="utf-8"
     )
 
-
+# Load saved MySQL connection settings
 def load_database_settings():
-    """Load saved MySQL connection settings."""
+    
     if not CONFIG_FILE.is_file():
         raise FileNotFoundError(
             "Database connection has not been configured."
@@ -48,9 +48,9 @@ def load_database_settings():
 
     return json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
 
-
+# Retrieve the MySQL password from Windows Credential Manager
 def load_database_password(settings):
-    """Retrieve the MySQL password from Windows Credential Manager."""
+    
     password = keyring.get_password(
         KEYRING_SERVICE,
         settings["user"]

@@ -1,4 +1,4 @@
-
+# Connects the wildfire analysis pipeline to the MySQL database
 from src.database import (
     connect_database,
     create_analysis,
@@ -18,12 +18,12 @@ def execute_analysis(
     wildfire_name,
     slope_threshold=23
 ):
-    # Connect using saved database credentials
+    
     connection = connect_database()
     analysis_id = None
 
     try:
-        # Create a Pending record before processing begins
+        
         analysis_id = create_analysis(
             connection,
             client_id,
@@ -32,7 +32,7 @@ def execute_analysis(
             str(elevation_file)
         )
 
-        # Run the existing GIS pipeline
+        
         results = run_analysis(
             wildfire_file,
             elevation_file,
@@ -41,7 +41,7 @@ def execute_analysis(
             slope_threshold
         )
 
-        # Match the pipeline's statistics to the database interface
+        # Rename hotspot_percent to match the database column
         database_stats = results["statistics"].copy()
         database_stats["hotspot_percentage"] = database_stats.pop(
             "hotspot_percent"

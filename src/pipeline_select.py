@@ -1,10 +1,10 @@
-""" post fire hotspot screening pipeline.
-"""
+# Wildfire hotspot analysis pipeline 
+
 from pathlib import Path
 import math
 
 import matplotlib
-matplotlib.use('Agg')  # Save images without opening windows (GUI-friendly).
+matplotlib.use('Agg')  
 import matplotlib.pyplot as plt
 from matplotlib.colors import ListedColormap, BoundaryNorm, LinearSegmentedColormap
 from matplotlib.patches import Patch
@@ -19,7 +19,7 @@ PROJECT_DIR = Path(__file__).resolve().parent.parent
 
 
 def validate_inputs(wildfire_file, elevation_file):
-    """Check that files exist, have valid spatial metadata and intersect."""
+    
     for file in (wildfire_file, elevation_file):
         if not file.is_file():
             raise FileNotFoundError(f"Raster not found: {file}")
@@ -43,7 +43,8 @@ def validate_inputs(wildfire_file, elevation_file):
 
 
 def prepare_elevation(wildfire_file, elevation_file, output_file, resolution=10, margin=100):
-    """Reproject DEM onto a 10 m grid with a margin for slope calculations."""
+
+    # Reproject DEM onto a 10 m grid with a margin for slope calculations
     with rasterio.open(wildfire_file) as fire, rasterio.open(elevation_file) as dem:
         left, bottom = fire.bounds.left - margin, fire.bounds.bottom - margin
         right, top = fire.bounds.right + margin, fire.bounds.top + margin
@@ -64,9 +65,9 @@ def prepare_elevation(wildfire_file, elevation_file, output_file, resolution=10,
         with rasterio.open(output_file, 'w', **profile) as dst:
             dst.write(elevation, 1)
 
-
+# Calculate slope degrees using Horn's 3x3 method 
 def calculate_slope(elevation_file, output_file):
-    """Horn 3x3 slope in degrees;"""
+    
     with rasterio.open(elevation_file) as dem:
         elevation = dem.read(1, masked=True).filled(np.nan)
         dx, dy = dem.res
@@ -84,9 +85,9 @@ def calculate_slope(elevation_file, output_file):
         with rasterio.open(output_file, 'w', **profile) as dst:
             dst.write(slope, 1)
 
-
+# Average 10 m slope onto the exact wildfire grid and verify coverage
 def align_slope(wildfire_file, slope_file, output_file):
-    """Average 10 m slope onto the exact wildfire grid and verify coverage."""
+    
     with rasterio.open(wildfire_file) as fire, rasterio.open(slope_file) as src:
         aligned = np.full((fire.height, fire.width), np.nan, dtype=np.float32)
         reproject(source=rasterio.band(src, 1), destination=aligned,
@@ -94,7 +95,7 @@ def align_slope(wildfire_file, slope_file, output_file):
                   dst_transform=fire.transform, dst_crs=fire.crs, dst_nodata=np.nan,
                   resampling=Resampling.average)
         valid_burn = fire.read_masks(1) > 0
-        # This is intentionally strict, as in the original Step 8.
+        
         missing = valid_burn & ~np.isfinite(aligned)
         if np.any(missing):
             raise ValueError(f'Missing slope for {np.count_nonzero(missing)} valid wildfire pixels. '
@@ -108,9 +109,9 @@ def align_slope(wildfire_file, slope_file, output_file):
         assert saved.transform.almost_equals(fire.transform)
         assert saved.shape == fire.shape
 
-
+# Classify hotspots using slope and burn severity class thresholds 
 def classify_hotspots(wildfire_file, slope_file, output_file, slope_threshold=23):
-    """Class 3/4 AND slope >= threshold; 255 represents NoData."""
+    
     with rasterio.open(wildfire_file) as fire, rasterio.open(slope_file) as terrain:
         if fire.crs != terrain.crs or not fire.transform.almost_equals(terrain.transform) or fire.shape != terrain.shape:
             raise ValueError('Burn severity and slope grids do not match.')
@@ -125,9 +126,9 @@ def classify_hotspots(wildfire_file, slope_file, output_file, slope_threshold=23
         with rasterio.open(output_file, 'w', **profile) as dst:
             dst.write(data, 1)
 
-
+# Calculate hotspot areas and identify connected regions 
 def calculate_statistics(hotspot_file, slope_file):
-    """Use the original pixel-area and 8-connected-region statistics."""
+    
     with rasterio.open(hotspot_file) as src, rasterio.open(slope_file) as terrain:
         if src.crs != terrain.crs or not src.transform.almost_equals(terrain.transform) or src.shape != terrain.shape:
             raise ValueError('Hotspot and slope grids do not match.')
@@ -152,9 +153,9 @@ def calculate_statistics(hotspot_file, slope_file):
             'largest_cluster_acres': float(np.max(cluster_sizes) * acres_per_pixel) if cluster_count else 0.0,
         }
 
-
+# Save map results with necessary criteria 
 def save_maps(wildfire_file, slope_file, hotspot_file, output_dir, name):
-    """Create slope, burn severity and smoothed hotspot maps; smoothing never changes classification."""
+    
     with rasterio.open(wildfire_file) as fire, rasterio.open(slope_file) as terrain, rasterio.open(hotspot_file) as src:
         if not (fire.crs == terrain.crs == src.crs and
                 fire.transform.almost_equals(terrain.transform) and
@@ -213,9 +214,9 @@ def save_maps(wildfire_file, slope_file, hotspot_file, output_dir, name):
         plt.close(fig)
         return {'slope_map': str(slope_map), 'burn_map': str(burn_output), 'hotspot_map': str(hotspot_map)}
 
-
+# Runs analysis and returns results 
 def run_analysis(wildfire_file, elevation_file, output_dir, wildfire_name, slope_threshold=23):
-    """Single entry point for CLI, future GUI, and database integration."""
+    
     wildfire_file = Path(wildfire_file)
     elevation_file = Path(elevation_file)
     output_dir = Path(output_dir)
@@ -238,7 +239,7 @@ def run_analysis(wildfire_file, elevation_file, output_dir, wildfire_name, slope
 
 
 def choose_file(files, description):
-    """Show available files and ask the user to select one."""
+    
     if not files:
         raise FileNotFoundError(f"No {description} files found in the project folders.")
     print(f"\nAvailable {description} files:")
@@ -271,7 +272,7 @@ def main():
         return
 
     safe_name = wildfire.stem
-    # Use a distinct test directory, leaving existing Garden results untouched.
+    # Save command line results separately from GUI results
     output = PROJECT_DIR / 'Results' / 'RefactorTest' / safe_name
     print(f"\nAnalyzing: {name}")
     print(f"Output folder: {output}")

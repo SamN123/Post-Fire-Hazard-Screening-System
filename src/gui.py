@@ -1,5 +1,4 @@
 # PySide6 desktop interface
-
 from __future__ import annotations
 
 import re
@@ -45,8 +44,7 @@ from src.database import (
     test_database_connection,
 )
 
-
-
+# Define root and store path for output 
 ROOT = Path(__file__).resolve().parent.parent
 OUTPUT_MAPS = {
     "Hotspot Location": "hotspot_map_smooth.png",
@@ -142,9 +140,9 @@ def wildfire_title(fire: dict | None) -> str:
     return f"{name} ({year})" if year else str(name)
 
 
-
+# Dialog for registering a client wildfire
 class EntryDialog(QDialog):
-    """Register a client or a wildfire without leaving the workspace."""
+    
 
     def __init__(self, title, fields, parent=None):
         super().__init__(parent)
@@ -185,7 +183,7 @@ class EntryDialog(QDialog):
         if "fire_year" in self.controls:
             year_text = self.controls["fire_year"].text().strip()
             if not year_text.isdigit() or not 1800 <= int(year_text) <= datetime.now().year + 1:
-                QMessageBox.warning(self, "Invalid year", "Enter a valid four-digit wildfire year.")
+                QMessageBox.warning(self, "Invalid year", "Enter a valid wildfire year.")
                 return
 
         self.accept()
@@ -196,9 +194,9 @@ class EntryDialog(QDialog):
             for key, control in self.controls.items()
         }
 
-
+# Displays map with zoom and pan controls
 class MapView(QGraphicsView):
-    """Zoomable/pannable viewer for the pipeline's saved PNG maps."""
+    
 
     def __init__(self):
         super().__init__()
@@ -250,7 +248,7 @@ class MapView(QGraphicsView):
             self.fit_image()
 
 
-
+# Runs wildfire analysis without blocking the interface
 class AnalysisThread(QThread):
     succeeded = Signal(object)
     failed = Signal(str)
@@ -277,9 +275,9 @@ class AnalysisThread(QThread):
             )
 
 
-
+# MySQL connection setup
 class DatabaseSetupPage(QWidget):
-    """Administrator only MySQL connection setup."""
+    
 
     def __init__(self, app):
         super().__init__()
@@ -369,9 +367,9 @@ class DatabaseSetupPage(QWidget):
 
         self.app.database_configured()
 
-
+# Client sign in and registration 
 class ClientAccessPage(QWidget):
-    """Combined client sign in and registration screen."""
+
 
     def __init__(self, app):
         super().__init__()
@@ -576,7 +574,7 @@ class ClientAccessPage(QWidget):
             "Registration successful. Please sign in."
         )
 
-
+# Main dashboard interface 
 class WorkspacePage(QWidget):
     def __init__(self, app):
         super().__init__()
@@ -660,8 +658,9 @@ class WorkspacePage(QWidget):
             )
             return
 
-        self.app.delete_saved_analysis(self._recent_records[row])    
+        self.app.delete_saved_analysis(self._recent_records[row])   
 
+# Guides the client through data analysis steps 
 class WizardPage(QWidget):
     def __init__(self, app):
         super().__init__()
@@ -688,7 +687,7 @@ class WizardPage(QWidget):
         self._build_review()
         outer.addWidget(self.stack, 1)
         self.progress = QProgressBar()
-        self.progress.setRange(0, 0)  # The current pipeline does not report a percentage.
+        self.progress.setRange(0, 0)  
         self.progress.hide()
         outer.addWidget(self.progress)
         self.progress_note = text_label("", "muted")
@@ -770,7 +769,7 @@ class WizardPage(QWidget):
         fire = self.fire_combo.currentData()
         if not fire:
             return
-        # Only auto-select files when a unique matching local folder exists.
+        
         self.burn_input.clear()
         name = str(fire.get("fire_name", "")).strip().lower()
         year = str(fire.get("fire_year", "")).strip()
@@ -881,10 +880,10 @@ class WizardPage(QWidget):
         self.progress.setVisible(value)
         self.progress_note.setVisible(value)
         self.progress_note.setText(
-            "Processing terrain and generating maps. The interface stays responsive; keep the application open."
+            "Processing wildfire data and generating maps. Keep the application open."
             if value else "")
 
-
+# Displays saved analyses 
 class HistoryPage(QWidget):
     def __init__(self, app):
         super().__init__()
@@ -1004,7 +1003,7 @@ class HistoryPage(QWidget):
                 self.app.delete_saved_analysis(rec)
                 return                            
 
-    
+# Displays analysis maps and calculated wildfire statistics    
 class ResultsPage(QWidget):
     def __init__(self, app):
         super().__init__()
@@ -1110,7 +1109,7 @@ class ResultsPage(QWidget):
         else:
             QMessageBox.warning(self, "Saved folder missing", "The saved output folder is no longer available.")
 
-
+# Displays client account information and logout controls
 class AccountPage(QWidget):
     def __init__(self, app):
         super().__init__()
@@ -1139,7 +1138,7 @@ class AccountPage(QWidget):
         self.org.setText(f"Organization: {client['organization']}")
         self.email.setText(f"Email: {client['email']}")
 
-
+# Main application window connecting the interface, database and analysis workflow
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
@@ -1446,7 +1445,7 @@ class MainWindow(QMainWindow):
         if matching:
             self.open_result(matching)
         else:
-            # Fall back to the controller's result if the database can't be re-queried.
+            # Use returned results if database is unavailable 
             stats = result["statistics"]
             synthetic = {
                 "analysis_id": result["analysis_id"],

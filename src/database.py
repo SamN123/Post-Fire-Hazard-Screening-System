@@ -1,5 +1,4 @@
-
-#MySQL operations for the wildfire application.
+#MySQL operations for the wildfire application
 
 import mysql.connector
 from argon2 import PasswordHasher
@@ -7,7 +6,7 @@ from argon2.exceptions import InvalidHashError, VerificationError
 
 from src.app_config import load_database_password, load_database_settings
 
-_PASSWORDS = PasswordHasher()  # Argon2id default
+_PASSWORDS = PasswordHasher()  
 
 
 def connect_database():
@@ -17,7 +16,7 @@ def connect_database():
 
 
 def test_database_connection(settings, password):
-    """Used only on the separate database configuration screen."""
+    
     connection = mysql.connector.connect(**settings, password=password, connection_timeout=8)
     try:
         cursor = connection.cursor()
@@ -55,9 +54,9 @@ def add_client(connection, first_name, last_name, organization, email, password)
     finally:
         cursor.close()
 
-
+# Authenticate a client using email and password 
 def authenticate_client(connection, email, password):
-    """Authenticate with email + password; returns non-sensitive client fields."""
+    
     cursor = connection.cursor(dictionary=True)
     try:
         cursor.execute("""
@@ -81,7 +80,7 @@ def authenticate_client(connection, email, password):
 
 
 def get_clients(connection):
-    """Non-sensitive directory fields only (kept for backward compatibility)."""
+    
     cursor = connection.cursor(dictionary=True)
     try:
         cursor.execute("SELECT client_id, first_name, last_name, organization, email FROM Client")
@@ -90,7 +89,7 @@ def get_clients(connection):
         cursor.close()
 
 
-# CREATE WILDFIRE OPERATION
+# Create wildfire
 def add_wildfire(connection, fire_name, fire_year, location):
     cursor = connection.cursor()
 
@@ -112,7 +111,7 @@ def add_wildfire(connection, fire_name, fire_year, location):
         cursor.close()
 
 
-# READ OPERATION FOR WILDFIRES
+# Read wildfires
 def get_wildfires(connection):
     cursor = connection.cursor(dictionary=True)
 
@@ -123,7 +122,7 @@ def get_wildfires(connection):
         cursor.close()
 
 
-# CREATE OPERATION FOR ANALYSIS
+# Create analysis 
 def create_analysis(connection, client_id, wildfire_id,
                     burn_raster_path, elevation_raster_path):
 
@@ -159,7 +158,7 @@ def create_analysis(connection, client_id, wildfire_id,
         cursor.close()
 
 
-# READ ANALYSIS FROM DATABASE
+# Read analyses from database 
 def get_analyses(connection, client_id):
     cursor = connection.cursor(dictionary=True)
     try:
@@ -173,7 +172,7 @@ def get_analyses(connection, client_id):
         cursor.close()
 
 
-# UPDATE ANALYSIS STATUS OPERATION
+# Update analysis 
 def complete_analysis(connection, analysis_id, stats, output_directory):
     cursor = connection.cursor()
 
@@ -217,7 +216,7 @@ def complete_analysis(connection, analysis_id, stats, output_directory):
         cursor.close()
 
 
-# UPDATE ANALYSIS FAIL OPERATION
+# Handling failed analysis operation 
 def fail_analysis(connection, analysis_id):
     cursor = connection.cursor()
 
@@ -239,9 +238,9 @@ def fail_analysis(connection, analysis_id):
         cursor.close()
 
 
-# DELETE ANALYSIS OPERATION
+# Delete analysis 
 def delete_analysis(connection, analysis_id, client_id):
-    """Delete a saved analysis belonging to the signed-in client."""
+    
     cursor = connection.cursor()
 
     try:
