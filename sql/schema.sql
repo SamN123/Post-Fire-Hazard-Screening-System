@@ -1,21 +1,30 @@
--- Senior Design: Wildfire Erosion Analysis Database
+
+-- Senior Design: Post-Fire Hazard Screening System
+-- Includes Client Password Authentication (advanced features)
 
 CREATE DATABASE IF NOT EXISTS senior_design;
 USE senior_design;
 
 
+-- ==========================================
 -- 1. Client Table
+-- ==========================================
 
 CREATE TABLE Client (
     client_id INT AUTO_INCREMENT PRIMARY KEY,
     first_name VARCHAR(50) NOT NULL,
     last_name VARCHAR(50) NOT NULL,
     organization VARCHAR(100),
-    email VARCHAR(150) UNIQUE
+    email VARCHAR(150) NOT NULL UNIQUE,
+
+    -- Password authentication
+    password_hash VARCHAR(255) NOT NULL
 );
 
 
+-- ==========================================
 -- 2. Wildfire Table
+-- ==========================================
 
 CREATE TABLE Wildfire (
     wildfire_id INT AUTO_INCREMENT PRIMARY KEY,
@@ -28,7 +37,9 @@ CREATE TABLE Wildfire (
 );
 
 
+-- ==========================================
 -- 3. Analysis Table
+-- ==========================================
 
 CREATE TABLE Analysis (
     analysis_id INT AUTO_INCREMENT PRIMARY KEY,
@@ -104,5 +115,12 @@ CREATE TABLE Analysis (
 );
 
 
--- Verify tables
+-- ==========================================
+-- Verify database structure
+-- ==========================================
+
 SHOW TABLES;
+
+DESCRIBE Client;
+DESCRIBE Wildfire;
+DESCRIBE Analysis;

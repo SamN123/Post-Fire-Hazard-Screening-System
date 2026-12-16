@@ -2,3 +2,6 @@ numpy
 rasterio
 scipy
 matplotlib
+argon2-cffi
+keyring
+mysql-connector-python

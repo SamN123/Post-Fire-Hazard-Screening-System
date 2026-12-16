@@ -1,4 +1,4 @@
-"""Reusable post-fire hotspot screening pipeline.
+""" post fire hotspot screening pipeline.
 """
 from pathlib import Path
 import math
@@ -66,7 +66,7 @@ def prepare_elevation(wildfire_file, elevation_file, output_file, resolution=10,
 
 
 def calculate_slope(elevation_file, output_file):
-    """Horn 3x3 slope in degrees; same calculation as the original pipeline."""
+    """Horn 3x3 slope in degrees;"""
     with rasterio.open(elevation_file) as dem:
         elevation = dem.read(1, masked=True).filled(np.nan)
         dx, dy = dem.res

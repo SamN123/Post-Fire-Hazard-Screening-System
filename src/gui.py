@@ -1,9 +1,5 @@
-"""local PySide6 desktop interface.
+# PySide6 desktop interface
 
-
-Development-mode identity is intentionally NOT authentication. Account ownership
-and authorization must be enforced by trusted backend logic before multi-user use.
-"""
 from __future__ import annotations
 
 import re
@@ -11,28 +7,43 @@ import sys
 import uuid
 from datetime import datetime
 from pathlib import Path
-import matplotlib
-matplotlib.use("Agg")
 
 import matplotlib
 matplotlib.use("Agg")
+
+import mysql.connector
 
 from src.controller import execute_analysis
+from src.app_config import (
+    load_database_settings,
+    save_database_settings,
+)
 
 from PySide6.QtCore import Qt, QThread, Signal, QUrl
-from PySide6.QtGui import QColor, QDesktopServices, QFont, QPainter, QPainterPath, QPixmap
+from PySide6.QtGui import (
+    QColor, QDesktopServices, QFont,
+    QPainter, QPainterPath, QPixmap
+)
 from PySide6.QtWidgets import (
-    QApplication, QComboBox, QDialog, QFileDialog, QFormLayout, QFrame,
-    QGraphicsScene, QGraphicsView, QGridLayout, QHBoxLayout, QHeaderView,
-    QLabel, QLineEdit, QMainWindow, QMessageBox, QProgressBar, QPushButton,
-    QSpinBox, QSplitter, QStackedWidget, QStatusBar, QTableWidget,
+    QApplication, QComboBox, QDialog, QFileDialog,
+    QFormLayout, QFrame, QGraphicsScene, QGraphicsView,
+    QGridLayout, QHBoxLayout, QHeaderView,
+    QLabel, QLineEdit, QMainWindow, QMessageBox,
+    QProgressBar, QPushButton, QSpinBox, QSplitter,
+    QStackedWidget, QStatusBar, QTableWidget,
     QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
 )
 
 from src.database import (
-    add_client, add_wildfire, connect_database, get_analyses, get_clients,
+    add_client,
+    add_wildfire,
+    authenticate_client,
+    connect_database,
+    get_analyses,
     get_wildfires,
+    test_database_connection,
 )
+
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -250,14 +261,14 @@ class MapView(QGraphicsView):
             self.fit_image()
 
 
+
 class AnalysisThread(QThread):
     succeeded = Signal(object)
     failed = Signal(str)
 
-    def __init__(self, config: dict, password: str):
+    def __init__(self, config: dict):
         super().__init__()
         self.config = config
-        self.password = password
 
     def run(self):
         try:
@@ -268,115 +279,313 @@ class AnalysisThread(QThread):
                 elevation_file=self.config["elevation_path"],
                 output_dir=self.config["output_dir"],
                 wildfire_name=self.config["wildfire_name"],
-                database_password=self.password,
             )
             self.succeeded.emit(results)
+
         except Exception as exc:
-            self.failed.emit(f"{type(exc).__name__}: {exc}")
+            self.failed.emit(
+                f"{type(exc).__name__}: {exc}"
+            )
 
 
-class SessionPage(QWidget):
-    """Temporary LOCAL DEVELOPMENT entry point; not a user login."""
+
+class DatabaseSetupPage(QWidget):
+    """Administrator only MySQL connection setup."""
 
     def __init__(self, app):
         super().__init__()
         self.app = app
+
         outer = QVBoxLayout(self)
         outer.setContentsMargins(60, 55, 60, 55)
-        outer.setSpacing(17)
-        outer.addWidget(text_label("SEQUOIA  /  FIELDSTATION", "eyebrow"))
-        outer.addWidget(text_label("Open local workspace", "heading"))
-        outer.addWidget(text_label(
-            "Connect to the existing MySQL database and choose a development profile. "
-            "Client sign-in will replace this screen when authentication is added.",
-            "muted", True))
-        panel, p = paper_panel()
+        outer.setSpacing(15)
+
+        outer.addWidget(text_label("DATABASE SETUP", "eyebrow"))
+        outer.addWidget(text_label("Configure MySQL connection", "heading"))
+
+        panel, layout = paper_panel()
         panel.setMaximumWidth(620)
-        p.addWidget(text_label("LOCAL DATABASE CONNECTION", "eyebrow"))
-        p.addWidget(text_label("MySQL password"))
+
+        form = QFormLayout()
+
+        try:
+            saved = load_database_settings()
+        except Exception:
+            saved = {}
+
+        self.host = QLineEdit(saved.get("host", "localhost"))
+        self.user = QLineEdit(saved.get("user", "root"))
+        self.database = QLineEdit(saved.get("database", "senior_design"))
+
+        self.port = QSpinBox()
+        self.port.setRange(1, 65535)
+        self.port.setValue(int(saved.get("port", 3306)))
+
         self.password = QLineEdit()
         self.password.setEchoMode(QLineEdit.EchoMode.Password)
-        self.password.setPlaceholderText("Enter database password (not a client login)")
-        self.password.returnPressed.connect(self.connect_db)
-        p.addWidget(self.password)
-        self.connect_button = QPushButton("Connect to database")
-        self.connect_button.setObjectName("primary")
-        self.connect_button.clicked.connect(self.connect_db)
-        p.addWidget(self.connect_button)
-        self.profile_wrap = QWidget()
-        pl = QVBoxLayout(self.profile_wrap)
-        pl.setContentsMargins(0, 10, 0, 0)
-        pl.setSpacing(10)
-        pl.addWidget(text_label("LOCAL TEST PROFILE", "eyebrow"))
-        pl.addWidget(text_label(
-            "Choose the client account this test session will use. This is not access control.",
-            "muted", True))
-        self.clients = QComboBox()
-        pl.addWidget(self.clients)
-        brow = row_layout(gap=8)
-        new_client = QPushButton("Register client")
-        new_client.clicked.connect(self.register_client)
-        brow.addWidget(new_client)
-        brow.addStretch()
-        self.enter = QPushButton("Open workspace")
-        self.enter.setObjectName("primary")
-        self.enter.clicked.connect(self.open_profile)
-        brow.addWidget(self.enter)
-        pl.addLayout(brow)
-        p.addWidget(self.profile_wrap)
-        self.profile_wrap.hide()
+
+        form.addRow("Host:", self.host)
+        form.addRow("Port:", self.port)
+        form.addRow("MySQL user:", self.user)
+        form.addRow("Database:", self.database)
+        form.addRow("MySQL password:", self.password)
+
+        layout.addLayout(form)
+
+        button = QPushButton("Test and save connection")
+        button.setObjectName("primary")
+        button.clicked.connect(self.save)
+
+        layout.addWidget(button)
         outer.addWidget(panel)
         outer.addStretch()
 
-    def connect_db(self):
-        try:
-            password = self.password.text()
-            clients = self.app.open_database(password)
-        except Exception as exc:
-            QMessageBox.critical(self, "Database connection failed", str(exc))
-            return
-        self.password.clear()
-        self.clients.clear()
-        for client in clients:
-            self.clients.addItem(
-                f"{client['first_name']} {client['last_name']}  ·  {client['organization']}",
-                client,
+    def save(self):
+        settings = {
+            "host": self.host.text().strip(),
+            "port": self.port.value(),
+            "user": self.user.text().strip(),
+            "database": self.database.text().strip(),
+        }
+
+        password = self.password.text()
+
+        if not all((
+            settings["host"],
+            settings["user"],
+            settings["database"],
+            password
+        )):
+            QMessageBox.warning(
+                self, "Missing information",
+                "Complete all connection fields."
             )
-        self.profile_wrap.show()
-        self.enter.setEnabled(bool(clients))
-        self.connect_button.setText("Reconnect to database")
-        self.app.show_status("Database connected · local development mode")
+            return
 
-    def register_client(self):
-        dlg = EntryDialog("Register local test client", [
-            ("first_name", "First name", "str"),
-            ("last_name", "Last name", "str"),
-            ("organization", "Organization", "str"),
-            ("email", "Email", "str"),
-        ], self)
-        if dlg.exec() != QDialog.DialogCode.Accepted:
-            return
-        values = dlg.values()
-        if "@" not in values["email"] or "." not in values["email"].split("@")[-1]:
-            QMessageBox.warning(self, "Invalid email", "Enter a valid email address.")
-            return
         try:
-            self.app.db_call(add_client, **values)
-            clients = self.app.db_call(get_clients)
-            self.clients.clear()
-            for c in clients:
-                self.clients.addItem(f"{c['first_name']} {c['last_name']}  ·  {c['organization']}", c)
-            self.clients.setCurrentIndex(len(clients) - 1)
-            self.enter.setEnabled(bool(clients))
+            test_database_connection(settings, password)
+            save_database_settings(settings, password)
         except Exception as exc:
-            QMessageBox.critical(self, "Cannot register client", str(exc))
-
-    def open_profile(self):
-        client = self.clients.currentData()
-        if not client:
-            QMessageBox.warning(self, "Choose a profile", "Select or register a local test client.")
+            QMessageBox.critical(
+                self, "Connection failed", str(exc)
+            )
             return
-        self.app.start_local_profile(client)
+
+        self.password.clear()
+
+        QMessageBox.information(
+            self, "Connection saved",
+            "MySQL configuration saved."
+        )
+
+        self.app.database_configured()
+
+
+class ClientAccessPage(QWidget):
+    """Combined client sign in and registration screen."""
+
+    def __init__(self, app):
+        super().__init__()
+        self.app = app
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(60, 55, 60, 55)
+        outer.setSpacing(15)
+
+        outer.addWidget(text_label("CLIENT ACCESS", "eyebrow"))
+        outer.addWidget(text_label("Sign in or register", "heading"))
+
+        panel, layout = paper_panel()
+        panel.setMaximumWidth(620)
+
+        self.tabs = QTabWidget()
+        self.tabs.addTab(self.make_login(), "Sign in")
+        self.tabs.addTab(self.make_registration(), "Register")
+
+        layout.addWidget(self.tabs)
+        outer.addWidget(panel)
+
+        self.error_label = text_label("", "muted", True)
+        outer.addWidget(self.error_label)
+        outer.addStretch()
+
+    def make_login(self):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        form = QFormLayout()
+
+        self.login_email = QLineEdit()
+        self.login_password = QLineEdit()
+        self.login_password.setEchoMode(QLineEdit.EchoMode.Password)
+        self.login_password.returnPressed.connect(self.sign_in)
+
+        form.addRow("Email:", self.login_email)
+        form.addRow("Password:", self.login_password)
+        layout.addLayout(form)
+
+        button = QPushButton("Sign in")
+        button.setObjectName("primary")
+        button.clicked.connect(self.sign_in)
+
+        layout.addWidget(button)
+        return page
+
+    def make_registration(self):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        form = QFormLayout()
+
+        self.registration = {}
+
+        for key, label in (
+            ("first_name", "First name"),
+            ("last_name", "Last name"),
+            ("organization", "Organization"),
+            ("email", "Email")
+        ):
+            field = QLineEdit()
+            self.registration[key] = field
+            form.addRow(label + ":", field)
+
+        self.new_password = QLineEdit()
+        self.confirm_password = QLineEdit()
+
+        for field in (self.new_password, self.confirm_password):
+            field.setEchoMode(QLineEdit.EchoMode.Password)
+
+        form.addRow("Password:", self.new_password)
+        form.addRow("Confirm password:", self.confirm_password)
+        layout.addLayout(form)
+
+        layout.addWidget(
+            text_label("Use 10–256 characters.", "muted")
+        )
+
+        button = QPushButton("Create account")
+        button.setObjectName("primary")
+        button.clicked.connect(self.register)
+
+        layout.addWidget(button)
+        return page
+
+    def clear_passwords(self):
+        self.login_password.clear()
+        self.new_password.clear()
+        self.confirm_password.clear()
+
+    def sign_in(self):
+        email = self.login_email.text().strip()
+        password = self.login_password.text()
+
+        if not email or not password:
+            QMessageBox.warning(
+                self, "Missing information",
+                "Enter your email and password."
+            )
+            return
+
+        try:
+            client = self.app.db_call(
+                authenticate_client, email, password
+            )
+        except Exception:
+            QMessageBox.critical(
+                self, "Sign in unavailable",
+                "Cannot connect to the database."
+            )
+            return
+
+        self.login_password.clear()
+
+        if client is None:
+            QMessageBox.warning(
+                self, "Sign in failed",
+                "Incorrect email or password."
+            )
+            return
+
+        self.app.start_client_session(client)
+
+    def register(self):
+        values = {
+            key: field.text().strip()
+            for key, field in self.registration.items()
+        }
+        password = self.new_password.text()
+
+        if not all(values.values()):
+            QMessageBox.warning(
+                self, "Missing information",
+                "Please complete every field."
+            )
+            return
+
+        if not re.fullmatch(
+            r"[^\s@]+@[^\s@]+\.[^\s@]+",
+            values["email"]
+        ):
+            QMessageBox.warning(
+                self, "Invalid email",
+                "Enter a valid email address."
+            )
+            return
+
+        if not 10 <= len(password) <= 256:
+            QMessageBox.warning(
+                self, "Invalid password",
+                "Password must contain 10–256 characters."
+            )
+            return
+
+        if password != self.confirm_password.text():
+            QMessageBox.warning(
+                self, "Passwords differ",
+                "Both passwords must match."
+            )
+            return
+
+        try:
+            self.app.db_call(
+                add_client, **values, password=password
+            )
+
+            client = self.app.db_call(
+                authenticate_client,
+                values["email"],
+                password
+            )
+
+        except mysql.connector.IntegrityError as exc:
+            message = (
+                "That email is already registered."
+                if exc.errno == 1062
+                else "Could not create the account."
+            )
+            QMessageBox.warning(
+                self, "Registration failed", message
+            )
+            return
+
+        except Exception:
+            QMessageBox.critical(
+                self, "Registration failed",
+                "Could not create the account."
+            )
+            return
+
+        self.clear_passwords()
+
+        for field in self.registration.values():
+            field.clear()
+
+        self.login_email.setText(values["email"])
+        self.tabs.setCurrentIndex(0)
+
+        QMessageBox.information(
+            self,
+            "Account created",
+            "Registration successful. Please sign in."
+        )
 
 
 class WorkspacePage(QWidget):
@@ -905,7 +1114,7 @@ class AccountPage(QWidget):
         outer = QVBoxLayout(self)
         outer.setContentsMargins(26, 23, 26, 22)
         outer.setSpacing(14)
-        outer.addWidget(text_label("ACCOUNT / LOCAL SESSION", "eyebrow"))
+        outer.addWidget(text_label("ACCOUNT", "eyebrow"))
         outer.addWidget(text_label("Account details", "heading"))
         panel, layout = paper_panel()
         self.identity = text_label("", "section")
@@ -914,10 +1123,7 @@ class AccountPage(QWidget):
         layout.addWidget(self.identity)
         layout.addWidget(self.org)
         layout.addWidget(self.email)
-        layout.addWidget(text_label(
-            "Local development mode does not authenticate users or protect data from other local database users. "
-            "Authentication and account permissions will be added later.", "muted", True))
-        logout = QPushButton("End local session")
+        logout = QPushButton("Log out")
         logout.clicked.connect(app.end_session)
         layout.addWidget(logout, alignment=Qt.AlignmentFlag.AlignLeft)
         panel.setMaximumWidth(650)
@@ -937,7 +1143,6 @@ class MainWindow(QMainWindow):
         self.resize(1440, 870)
         self.setMinimumSize(1100, 710)
         self.setStyleSheet(STYLE)
-        self.db_password = None
         self.client = None
         self.wildfire_rows = []
         self.fires_by_id = {}
@@ -958,7 +1163,7 @@ class MainWindow(QMainWindow):
         hl.addWidget(brand)
         hl.addWidget(text_label("  WILDFIRE ANALYSIS"))
         hl.addStretch()
-        self.user_info = text_label("Local development")
+        self.user_info = text_label("Not signed in")
         hl.addWidget(self.user_info)
         main.addWidget(header)
         frame = QWidget()
@@ -992,90 +1197,144 @@ class MainWindow(QMainWindow):
         self.stack = QStackedWidget()
         workspace.addWidget(self.stack, 1)
         main.addWidget(frame, 1)
+        
         self.pages = {
-            "session": SessionPage(self),
+            "dbsetup": DatabaseSetupPage(self),
+            "login": ClientAccessPage(self),
             "home": WorkspacePage(self),
             "new": WizardPage(self),
             "history": HistoryPage(self),
             "results": ResultsPage(self),
             "account": AccountPage(self),
         }
+
         for page in self.pages.values():
             self.stack.addWidget(page)
+
         self.setStatusBar(QStatusBar())
         self.sidebar.hide()
-        self.navigate("session")
-        self.show_status("Local development mode · Connect to MySQL to begin")
+
+        if "--configure-db" in sys.argv:
+            self.navigate("dbsetup")
+        else:
+            self.initialize_startup()
+
 
     def show_status(self, text):
         self.statusBar().showMessage(text)
 
+    
     def db_call(self, func, *args, **kwargs):
-        if self.db_password is None:
-            raise RuntimeError("Connect to the local database first.")
-        connection = connect_database(password=self.db_password)
+        connection = connect_database()
         try:
             return func(connection, *args, **kwargs)
         finally:
             connection.close()
 
-    def open_database(self, password):
-        self.db_password = password
+    def initialize_startup(self):
         try:
-            clients = self.db_call(get_clients)
-            self.reload_wildfires()
-            return clients
+            connection = connect_database()
+            connection.close()
         except Exception:
-            self.db_password = None
-            raise
+            self.navigate("dbsetup")
+            self.show_status("Administrator database setup required")
+            return
+        self.navigate("login")
+        self.show_status("Database ready")
+
+    def database_configured(self):
+        self.pages["login"].error_label.clear()
+        self.navigate("login")
+        self.show_status("Database ready")
 
     def reload_wildfires(self):
         self.wildfire_rows = self.db_call(get_wildfires)
-        self.fires_by_id = {f["wildfire_id"]: f for f in self.wildfire_rows}
+        self.fires_by_id = {
+            f["wildfire_id"]: f for f in self.wildfire_rows
+        }
 
-    def start_local_profile(self, client):
+    def start_client_session(self, client):
+        try:
+            self.reload_wildfires()
+        except Exception:
+            QMessageBox.critical(
+                self, "Sign in unavailable",
+                "Could not load wildfire records."
+            )
+            return
+
         self.client = client
         self.sidebar.show()
-        self.user_info.setText(f"LOCAL TEST PROFILE   ·   {client['first_name']} {client['last_name']}")
+        self.user_info.setText(
+            f"{client['first_name']} {client['last_name']}"
+        )
         self.pages["account"].refresh(client)
         self.pages["new"].reload_fires()
         self.refresh_data()
         self.navigate("home")
-        self.show_status("Ready · Local development mode · No authentication enabled")
+        self.show_status("Signed in")
 
     def end_session(self):
         if self.worker is not None and self.worker.isRunning():
-            QMessageBox.information(self, "Analysis running", "Finish the current analysis before ending this session.")
+            QMessageBox.information(
+                self, "Analysis running",
+                "Finish the analysis before logging out."
+            )
             return
+
         self.client = None
-        self.db_password = None
         self.analysis_rows = []
-        self.user_info.setText("Local development")
+        self.user_info.setText("Not signed in")
         self.sidebar.hide()
-        self.pages["session"].profile_wrap.hide()
-        self.pages["session"].connect_button.setText("Connect to database")
-        self.navigate("session")
+
+        login = self.pages["login"]
+        login.clear_passwords()
+        login.tabs.setCurrentIndex(0)
+
+        self.pages["new"].burn_input.clear()
+        self.pages["new"].elevation_input.clear()
+        self.pages["history"].refresh([], {})
+        self.pages["home"].recent.setRowCount(0)
+
+        self.navigate("login")
+        self.show_status("Signed out")
 
     def navigate(self, key):
+        if key not in ("dbsetup", "login") and self.client is None:
+            return
+
         self.stack.setCurrentWidget(self.pages[key])
         for name, button in self.nav_buttons.items():
-            button.setChecked(name == key or (key == "results" and name == "history"))
+            button.setChecked(
+                name == key or
+                (key == "results" and name == "history")
+            )
         if key == "history" and self.client:
             self.refresh_data()
 
     def refresh_data(self):
         if not self.client:
             return
+
         try:
             self.reload_wildfires()
-            # NOTE: Filtering in the GUI is a development convenience, NOT authorization.
-            rows = self.db_call(get_analyses)
-            self.analysis_rows = [r for r in rows if r.get("client_id") == self.client["client_id"]]
-            self.pages["home"].refresh(self.analysis_rows, self.fires_by_id, self.client)
-            self.pages["history"].refresh(self.analysis_rows, self.fires_by_id)
-            self.show_status(f"Loaded {len(self.analysis_rows)} analysis records · Local test profile")
+            self.analysis_rows = self.db_call(
+                get_analyses, self.client["client_id"]
+            )
+            self.pages["home"].refresh(
+                self.analysis_rows, self.fires_by_id, self.client
+            )
+            self.pages["history"].refresh(
+                self.analysis_rows, self.fires_by_id
+            )
+            self.show_status(
+                f"Loaded {len(self.analysis_rows)} saved analyses"
+            )
         except Exception as exc:
-            QMessageBox.warning(self, "Could not refresh records", str(exc))
+            QMessageBox.warning(
+                self, "Could not refresh records", str(exc)
+            )
+
 
     def new_analysis(self):
         self.pages["new"].reset()
@@ -1086,7 +1345,7 @@ class MainWindow(QMainWindow):
 
     def launch_analysis(self):
         if not self.client:
-            QMessageBox.warning(self, "No local profile", "Open a local test profile first.")
+            QMessageBox.warning(self, "Sign in required", "Please sign in first.")
             return
         wizard = self.pages["new"]
         if self.worker is not None and self.worker.isRunning():
@@ -1111,7 +1370,7 @@ class MainWindow(QMainWindow):
             "output_dir": str(output),
         }
         wizard.set_running(True)
-        self.worker = AnalysisThread(config, self.db_password)
+        self.worker = AnalysisThread(config)
         self.worker.succeeded.connect(self.analysis_success)
         self.worker.failed.connect(self.analysis_error)
         self.worker.finished.connect(self.analysis_thread_finished)

@@ -1,4 +1,3 @@
-from pathlib import Path
 
 from src.database import (
     connect_database,
@@ -9,6 +8,7 @@ from src.database import (
 
 from src.pipeline_select import run_analysis
 
+
 def execute_analysis(
     client_id,
     wildfire_id,
@@ -16,14 +16,14 @@ def execute_analysis(
     elevation_file,
     output_dir,
     wildfire_name,
-    slope_threshold=23,
-    database_password=None
+    slope_threshold=23
 ):
-    connection = connect_database(password=database_password)
+    # Connect using saved database credentials
+    connection = connect_database()
     analysis_id = None
 
     try:
-        # Create a Pending record before processing begins.
+        # Create a Pending record before processing begins
         analysis_id = create_analysis(
             connection,
             client_id,
@@ -32,7 +32,7 @@ def execute_analysis(
             str(elevation_file)
         )
 
-        # Run the existing GIS pipeline.
+        # Run the existing GIS pipeline
         results = run_analysis(
             wildfire_file,
             elevation_file,
@@ -41,13 +41,13 @@ def execute_analysis(
             slope_threshold
         )
 
-        # Match the pipeline's statistics to the database interface.
+        # Match the pipeline's statistics to the database interface
         database_stats = results["statistics"].copy()
         database_stats["hotspot_percentage"] = database_stats.pop(
             "hotspot_percent"
         )
 
-        # Store the results and mark the analysis Completed.
+        # Store results and mark the analysis completed
         complete_analysis(
             connection,
             analysis_id,

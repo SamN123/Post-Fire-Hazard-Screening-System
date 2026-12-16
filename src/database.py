@@ -1,55 +1,99 @@
+
+"""MySQL operations for the desktop wildfire application.
+
+Client password verification added. 
+"""
+
 import mysql.connector
-from getpass import getpass
+from argon2 import PasswordHasher
+from argon2.exceptions import InvalidHashError, VerificationError
 
-def connect_database(password=None):
-    if password is None:
-        password = getpass("Enter MySQL password: ")
+from src.app_config import load_database_password, load_database_settings
 
-    connection = mysql.connector.connect(
-        host="localhost",
-        port=3307,
-        user="root",
-        password=password,
-        database="senior_design"
-    )
-    return connection
+_PASSWORDS = PasswordHasher()  # Argon2id default
 
-# CREATE CLIENT OPERATION 
-def add_client(connection, first_name, last_name, organization, email):
-    cursor = connection.cursor()
 
-    query = """
-        INSERT INTO Client (first_name, last_name, organization, email)
-        VALUES (%s, %s, %s, %s)
-    """
+def connect_database():
+    settings = load_database_settings()
+    password = load_database_password(settings)
+    return mysql.connector.connect(**settings, password=password, connection_timeout=8)
 
-    values = (first_name, last_name, organization, email)
 
+def test_database_connection(settings, password):
+    """Used only on the separate database configuration screen."""
+    connection = mysql.connector.connect(**settings, password=password, connection_timeout=8)
     try:
-        cursor.execute(query, values)
+        cursor = connection.cursor()
+        try:
+            cursor.execute("SELECT 1")
+            cursor.fetchone()
+        finally:
+            cursor.close()
+    finally:
+        connection.close()
+
+
+def password_hash(password: str) -> str:
+    if len(password) < 10:
+        raise ValueError("Use a password with at least 10 characters.")
+    if len(password) > 256:
+        raise ValueError("Password is too long (maximum 256 characters).")
+    return _PASSWORDS.hash(password)
+
+
+def add_client(connection, first_name, last_name, organization, email, password):
+    email = email.strip().lower()
+    hashed = password_hash(password)
+    cursor = connection.cursor()
+    try:
+        cursor.execute("""
+            INSERT INTO Client (first_name, last_name, organization, email, password_hash)
+            VALUES (%s, %s, %s, %s, %s)
+        """, (first_name.strip(), last_name.strip(), organization.strip(), email, hashed))
         connection.commit()
-
-        print("Client added successfully!")
         return cursor.lastrowid
-
-    except mysql.connector.Error:
+    except Exception:
         connection.rollback()
         raise
-
     finally:
         cursor.close()
 
-#READ OPERATION FOR CLIENTS 
-def get_clients(connection):
-    cursor = connection.cursor(dictionary=True)
 
+def authenticate_client(connection, email, password):
+    """Authenticate with email + password; returns non-sensitive client fields."""
+    cursor = connection.cursor(dictionary=True)
     try:
-        cursor.execute("SELECT * FROM Client")
+        cursor.execute("""
+            SELECT client_id, first_name, last_name, organization, email, password_hash
+            FROM Client WHERE email = %s LIMIT 1
+        """, (email.strip().lower(),))
+        record = cursor.fetchone()
+    finally:
+        cursor.close()
+
+    if not record or not record.get("password_hash"):
+        return None
+    try:
+        valid = _PASSWORDS.verify(record["password_hash"], password)
+    except (VerificationError, InvalidHashError):
+        return None
+    if not valid:
+        return None
+    record.pop("password_hash", None)
+    return record
+
+
+def get_clients(connection):
+    """Non-sensitive directory fields only (kept for backward compatibility)."""
+    cursor = connection.cursor(dictionary=True)
+    try:
+        cursor.execute("SELECT client_id, first_name, last_name, organization, email FROM Client")
         return cursor.fetchall()
     finally:
         cursor.close()
 
-#CREATE WILDFIRE OPERATION 
+
+# CREATE WILDFIRE OPERATION
 def add_wildfire(connection, fire_name, fire_year, location):
     cursor = connection.cursor()
 
@@ -70,7 +114,8 @@ def add_wildfire(connection, fire_name, fire_year, location):
     finally:
         cursor.close()
 
-#READ OPERATION FOR WILDFIRES 
+
+# READ OPERATION FOR WILDFIRES
 def get_wildfires(connection):
     cursor = connection.cursor(dictionary=True)
 
@@ -80,7 +125,8 @@ def get_wildfires(connection):
     finally:
         cursor.close()
 
-#CREATE OPERATION FOR ANALYSIS  
+
+# CREATE OPERATION FOR ANALYSIS
 def create_analysis(connection, client_id, wildfire_id,
                     burn_raster_path, elevation_raster_path):
 
@@ -115,24 +161,22 @@ def create_analysis(connection, client_id, wildfire_id,
     finally:
         cursor.close()
 
-#READ ANALYSIS FROM DATABASE 
-def get_analyses(connection):
+
+# READ ANALYSIS FROM DATABASE
+def get_analyses(connection, client_id):
     cursor = connection.cursor(dictionary=True)
-
     try:
-        query = """
-            SELECT *
-            FROM Analysis
+        cursor.execute("""
+            SELECT * FROM Analysis
+            WHERE client_id = %s
             ORDER BY analysis_date DESC
-        """
-
-        cursor.execute(query)
+        """, (client_id,))
         return cursor.fetchall()
-
     finally:
         cursor.close()
 
-#UPDATE ANALYSIS STATUS OPERATION 
+
+# UPDATE ANALYSIS STATUS OPERATION
 def complete_analysis(connection, analysis_id, stats, output_directory):
     cursor = connection.cursor()
 
@@ -175,7 +219,8 @@ def complete_analysis(connection, analysis_id, stats, output_directory):
     finally:
         cursor.close()
 
-#UPDATE ANALYSIS FAIL OPERATION 
+
+# UPDATE ANALYSIS FAIL OPERATION
 def fail_analysis(connection, analysis_id):
     cursor = connection.cursor()
 
@@ -195,50 +240,3 @@ def fail_analysis(connection, analysis_id):
 
     finally:
         cursor.close()
-
-
-# if __name__ == "__main__":
-#     try:
-#         db = connect_database()
-
-#         if db.is_connected():
-#             print("Successfully connected to MySQL!")
-
-#             cursor = db.cursor()
-#             cursor.execute("SHOW TABLES")
-
-#             print("\nExisting tables:")
-#             for table in cursor:
-#                 print(table[0])
-
-#             cursor.close()
-
-#         db.close()
-
-#     except mysql.connector.Error as error:
-#         print("Database connection failed:", error)
-
-
-#CRUD TEST OPERATION 
-if __name__ == "__main__":
-    db = connect_database()
-
-    sample_stats = {
-        "analyzed_acres": 1484.49,
-        "hotspot_acres": 66.27,
-        "hotspot_percentage": 4.4644,
-        "average_hotspot_slope": 31.868,
-        "maximum_hotspot_slope": 43.105,
-        "cluster_count": 14,
-        "largest_cluster_acres": 47.5925
-    }
-
-    complete_analysis(
-        db,
-        analysis_id=1,
-        stats=sample_stats,
-        output_directory="Results/Garden"
-    )
-
-    print("Analysis updated successfully!")
-    db.close()
