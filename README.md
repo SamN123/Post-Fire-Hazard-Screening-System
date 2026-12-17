@@ -17,7 +17,7 @@ A Python based geographic information system (GIS) pipeline for screening potent
 
 - Numbered menu to select an available wildfire dataset.
 - Automatic use of the single DEM in the `Elevation/` directory.
-- User-entered wildfire name for readable map titles.
+- User entered wildfire name for readable map titles.
 - Input validation for coordinate systems and geographic overlap.
 - DEM reprojection to a 10 m analysis grid and terrain slope calculation.
 - Alignment of slope to the MTBS raster grid.
